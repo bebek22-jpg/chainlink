@@ -115,6 +115,20 @@ curl -sv -o "$OUT_DIR/d1-trace-5s.bin" -w 'D1c result: HTTP %{http_code}, %{size
 cat "$OUT_DIR/d1-trace-5s.log"
 echo
 
+# ---------- D3: direct trace probe (bypass node) ----------
+# D2 showed a sharp cutoff: proxied traces work to 8s, fail at 10s+.
+# Is the ~9s limit in the PLUGIN's server or the NODE's proxy?
+# A direct 10s/30s trace answers it: if direct 10s works, the limit
+# is in the node; if direct 10s also fails, the limit is in the plugin.
+echo "--- D3: direct trace probe (bypass node) ---"
+for SEC in 10 30; do
+  CODE=$(curl -s -o "$OUT_DIR/d3-direct-trace-${SEC}s.bin" -w '%{http_code}' --max-time $((SEC + 30)) "http://127.0.0.1:$PLUGIN_PORT/debug/pprof/trace?seconds=$SEC" || echo 000)
+  BYTES=$(wc -c < "$OUT_DIR/d3-direct-trace-${SEC}s.bin" 2>/dev/null || echo 0)
+  echo "D3 direct seconds=$SEC: HTTP $CODE, $BYTES bytes"
+  sleep 3
+done
+echo
+
 # ---------- D2: trace duration cutoff probe ----------
 # D1c (5s) worked through the proxy (200, 191KB) but T2 (10s) and T3
 # (60s) return empty. Find the exact cutoff: probe 6,8,10,15,20,30s
