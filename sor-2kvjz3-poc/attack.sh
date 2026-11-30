@@ -115,6 +115,19 @@ curl -sv -o "$OUT_DIR/d1-trace-5s.bin" -w 'D1c result: HTTP %{http_code}, %{size
 cat "$OUT_DIR/d1-trace-5s.log"
 echo
 
+# ---------- D2: trace duration cutoff probe ----------
+# D1c (5s) worked through the proxy (200, 191KB) but T2 (10s) and T3
+# (60s) return empty. Find the exact cutoff: probe 6,8,10,15,20,30s
+# sequentially with a 3s gap (the plugin runs one trace at a time).
+echo "--- D2: trace duration cutoff probe (proxied) ---"
+for SEC in 6 8 10 15 20 30; do
+  CODE=$(curl -s -o "$OUT_DIR/d2-trace-${SEC}s.bin" -w '%{http_code}' --max-time $((SEC + 30)) "$NODE_URL/plugins/$PLUGIN/debug/pprof/trace?seconds=$SEC" || echo 000)
+  BYTES=$(wc -c < "$OUT_DIR/d2-trace-${SEC}s.bin" 2>/dev/null || echo 0)
+  echo "D2 seconds=$SEC: HTTP $CODE, $BYTES bytes"
+  sleep 3
+done
+echo
+
 # ---------- T2: short trace ----------
 echo "--- T2: trace seconds=10 (unauthenticated) ---"
 python3 "$POC_DIR/rss-sample.py" "$NODE_PID" "$OUT_DIR/rss-t2.csv" "$OUT_DIR/rss-t2.peak" > "$OUT_DIR/rss-t2.log" 2>&1 &
