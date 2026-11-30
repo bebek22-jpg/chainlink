@@ -146,10 +146,15 @@ python3 "$POC_DIR/rss-sample.py" "$NODE_PID" "$OUT_DIR/rss-t4.csv" "$OUT_DIR/rss
 SAMPLER=$!
 KILL_START=$(date -u '+%Y-%m-%d %H:%M:%S')
 echo "kill run started at $KILL_START UTC — ${N_CONCURRENT}x concurrent trace?seconds=60 (unauthenticated)"
+CURL_PIDS=()
 for i in $(seq 1 "$N_CONCURRENT"); do
   curl -s -o "$OUT_DIR/trace-t4-$i.bin" -w "trace $i: HTTP %{http_code}, %{size_download} bytes, exit %{exitcode}\n" --max-time 180 "$NODE_URL/plugins/$PLUGIN/debug/pprof/trace?seconds=60" > "$OUT_DIR/curl-t4-$i.txt" 2>&1 &
+  CURL_PIDS+=($!)
 done
-wait
+# NOTE: never bare `wait` here — this script redirects stdout through
+# `tee` (process substitution), and a bare wait blocks on tee forever
+# (tee only exits when the script exits). Wait on the curl PIDs only.
+wait "${CURL_PIDS[@]}"
 cat "$OUT_DIR"/curl-t4-*.txt
 echo
 echo "waiting for node process to die (up to 90s)..."
