@@ -101,6 +101,20 @@ else
 fi
 echo
 
+# ---------- D1: proxied trace diagnosis (verbose) ----------
+# Run 10: proxied trace returns empty (000/52) at exactly t=N while the
+# direct plugin trace works (D0b: 200, 345KB) and the proxied goroutine
+# works. Capture the exact HTTP exchange through the proxy.
+echo "--- D1: proxied trace diagnosis (verbose) ---"
+echo "D1a proxied goroutine (control, expect 200):"
+curl -s -o "$OUT_DIR/d1-goroutine.bin" -w 'D1a result: HTTP %{http_code}, %{size_download} bytes, exit %{exitcode}\n' --max-time 30 "$NODE_URL/plugins/$PLUGIN/debug/pprof/goroutine?debug=0" || true
+echo "D1b proxied heap (large, non-streaming — tests if big profiles work):"
+curl -s -o "$OUT_DIR/d1-heap.bin" -w 'D1b result: HTTP %{http_code}, %{size_download} bytes, exit %{exitcode}\n' --max-time 60 "$NODE_URL/plugins/$PLUGIN/debug/pprof/heap?debug=0" || true
+echo "D1c proxied trace seconds=5 (VERBOSE — shows exact failure):"
+curl -sv -o "$OUT_DIR/d1-trace-5s.bin" -w 'D1c result: HTTP %{http_code}, %{size_download} bytes, exit %{exitcode}\n' --max-time 30 "$NODE_URL/plugins/$PLUGIN/debug/pprof/trace?seconds=5" > "$OUT_DIR/d1-trace-5s.log" 2>&1 || true
+cat "$OUT_DIR/d1-trace-5s.log"
+echo
+
 # ---------- T2: short trace ----------
 echo "--- T2: trace seconds=10 (unauthenticated) ---"
 python3 "$POC_DIR/rss-sample.py" "$NODE_PID" "$OUT_DIR/rss-t2.csv" "$OUT_DIR/rss-t2.peak" > "$OUT_DIR/rss-t2.log" 2>&1 &
@@ -137,17 +151,22 @@ peak_vm = peak['vmsize_kb']
 peak_rss = peak['rss_kb']
 growth_vm = max(peak_vm - base_vm, 1)
 growth_rss = max(peak_rss - base_rss, 1)
-# Cap halfway between baseline VmSize and the uncapped 60s peak VmSize:
-# mirrors the mock-harness T4 (cap 1.75 GiB vs 408 MiB peak -> died ~30s
-# into a 60s trace). Kill run uses the same 60s trace; it should die
-# roughly halfway through if growth is linear.
+# Cap halfway between baseline VmSize and the uncapped 60s peak VmSize,
+# but NEVER exactly at baseline: give at least 512 MiB headroom so the
+# node does not die on ordinary allocations (run 10 set the cap exactly
+# to baseline VmSize, so the next mmap failed regardless of the trace).
+headroom_min_kb = 512 * 1024
 cap_vm_kb = base_vm + growth_vm // 2
+if cap_vm_kb - base_vm < headroom_min_kb:
+    cap_vm_kb = base_vm + headroom_min_kb
 cap_mb = max(cap_vm_kb // 1024, 1)
 # If 60s growth is small relative to the cap headroom, use concurrent
 # traces: each concurrent 60s trace adds ~growth_vm to the buffered total.
 headroom_kb = cap_vm_kb - base_vm
 import math
-n_concurrent = max(1, math.ceil(headroom_kb / max(growth_vm, 1)) + 1)
+# Bound the concurrency: when measured growth is ~0 the ratio explodes
+# (run-10 numbers would give 524,289 concurrent curls). Cap at 20.
+n_concurrent = min(max(1, math.ceil(headroom_kb / max(growth_vm, 1)) + 1), 20)
 print(f"base_vm_kb={base_vm} peak_vm_kb={peak_vm} growth_vm_kb={growth_vm}")
 print(f"cap_vm_kb={cap_vm_kb} cap_mb={cap_mb} n_concurrent={n_concurrent}")
 print(f"CAP_MB={cap_mb}")
