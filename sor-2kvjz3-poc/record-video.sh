@@ -9,7 +9,7 @@ mkdir -p "$OUT_DIR"
 
 if ! command -v Xvfb >/dev/null 2>&1 || ! command -v xterm >/dev/null 2>&1 || ! command -v ffmpeg >/dev/null 2>&1; then
   echo "[record-video] video toolchain missing (Xvfb/xterm/ffmpeg) — running attack without video"
-  bash "$POC_DIR/attack.sh"
+  timeout 1500 bash "$POC_DIR/attack.sh"
   echo "VIDEO_UNAVAILABLE=1" > "$OUT_DIR/video-status.txt"
   exit 0
 fi
@@ -21,7 +21,7 @@ export DISPLAY=:99
 sleep 2
 if ! kill -0 "$XVFB_PID" 2>/dev/null; then
   echo "[record-video] Xvfb failed to start; see xvfb.log — running attack without video"
-  bash "$POC_DIR/attack.sh"
+  timeout 1500 bash "$POC_DIR/attack.sh"
   echo "VIDEO_UNAVAILABLE=1" > "$OUT_DIR/video-status.txt"
   exit 0
 fi
@@ -34,8 +34,10 @@ FFMPEG_PID=$!
 sleep 2
 
 echo "[record-video] running attack in a visible terminal (this is what the video shows)..."
+# `timeout` bounds the attack so a hung step can never stall the job
+# (T2+T3+T4 take ~4 min total; 25 min is a generous cap).
 xterm -fa Monospace -fs 13 -bg black -fg white -geometry 1280x800+0+0 \
-  -e "bash $POC_DIR/attack.sh; echo; echo '=== POC DONE — window stays open 10s ==='; sleep 10"
+  -e "timeout 1500 bash $POC_DIR/attack.sh; echo; echo '=== POC DONE — window stays open 10s ==='; sleep 10"
 
 echo "[record-video] stopping capture..."
 kill -INT "$FFMPEG_PID" 2>/dev/null || true
