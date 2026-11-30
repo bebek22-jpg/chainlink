@@ -121,12 +121,12 @@ jobs:
           cp "$POC_DIR/config.toml" "$POC_DIR/secrets.toml" "$OUT_DIR/"
           export PATH="/tmp/bin:$HOME/go/bin:$PATH"
           export CL_EVM_CMD=chainlink-evm
-          # Chainlink v2 has no --config/--secrets flags on `node start`:
-          # config + secrets come from CL_CONFIG / CL_SECRETS env vars.
-          export CL_CONFIG="$POC_DIR/config.toml"
-          export CL_SECRETS="$POC_DIR/secrets.toml"
+          # Config/secrets are HIDDEN GLOBAL flags (-c/-s) on the app, BEFORE
+          # the subcommand. CL_CONFIG is raw inline TOML, NOT a file path
+          # (run 2 died parsing the path string as TOML) — do not set it.
+          unset CL_CONFIG CL_SECRETS
           # Wrapper records the node exit code when it dies.
-          setsid nohup bash -c "chainlink node start; echo \$? > /tmp/poc-out/node.exit" > "$OUT_DIR/node.log" 2>&1 &
+          setsid nohup bash -c "chainlink -c $POC_DIR/config.toml -s $POC_DIR/secrets.toml node start; echo \$? > /tmp/poc-out/node.exit" > "$OUT_DIR/node.log" 2>&1 &
           echo $! > "$OUT_DIR/node-wrapper.pid"
           echo "node wrapper pid $(cat $OUT_DIR/node-wrapper.pid)"
           sleep 5
