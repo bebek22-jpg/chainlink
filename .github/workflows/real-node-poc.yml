@@ -126,7 +126,10 @@ jobs:
           # (run 2 died parsing the path string as TOML) — do not set it.
           unset CL_CONFIG CL_SECRETS
           # Wrapper records the node exit code when it dies.
-          setsid nohup bash -c "chainlink -c $POC_DIR/config.toml -s $POC_DIR/secrets.toml node start; echo \$? > /tmp/poc-out/node.exit" > "$OUT_DIR/node.log" 2>&1 &
+          # --api supplies the initial admin credentials file (email + password
+          # on separate lines); without it node start fails with
+          # "error creating fallback initializer: API credentials must be supplied".
+          setsid nohup bash -c "chainlink -c $POC_DIR/config.toml -s $POC_DIR/secrets.toml node start --api $POC_DIR/api.txt; echo \$? > /tmp/poc-out/node.exit" > "$OUT_DIR/node.log" 2>&1 &
           echo $! > "$OUT_DIR/node-wrapper.pid"
           echo "node wrapper pid $(cat $OUT_DIR/node-wrapper.pid)"
           sleep 5
