@@ -133,6 +133,10 @@ jobs:
           echo $! > "$OUT_DIR/node-wrapper.pid"
           echo "node wrapper pid $(cat $OUT_DIR/node-wrapper.pid)"
           sleep 5
+          # Record the REAL node PID (process name is exactly "chainlink";
+          # the wrapper bash also matches a -f pattern, so use -x).
+          pgrep -x chainlink | head -1 > "$OUT_DIR/node.pid" || true
+          echo "node pid $(cat "$OUT_DIR/node.pid" 2>/dev/null || echo unknown)"
           tail -20 "$OUT_DIR/node.log" || true
 
       - name: Wait for node + EVM plugin registration
