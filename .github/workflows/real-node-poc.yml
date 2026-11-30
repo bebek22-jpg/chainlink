@@ -1,0 +1,144 @@
+# SOR-2KVJZ3 real-node PoC — security research (NOT mining).
+#
+# Builds an UNMODIFIED Chainlink node from upstream commit
+# d54089668b03fbb5a48b55778f6244e9b7b1867a (the exact commit the filed
+# Sorona report SOR-2KVJZ3 was verified against), runs it locally on the
+# runner with a public Sepolia RPC, and reproduces the unauthenticated
+# LOOP pprof proxy denial-of-service (GET /plugins/:name/debug/pprof/*
+# forwards unbounded `seconds` and buffers the whole trace with
+# io.ReadAll, OOM-killing the node).
+#
+# No mainnet, no real funds, no external targets, loopback only.
+# The node talks only to a public Sepolia RPC (read-only chain data).
+# Triggered manually only (workflow_dispatch). Nothing here mines,
+# stakes, or moves funds.
+name: SOR-2KVJZ3 real-node PoC
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-node-poc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: chainlink
+          POSTGRES_PASSWORD: poc-test-only
+          POSTGRES_DB: chainlink
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PINNED_SHA: d54089668b03fbb5a48b55778f6244e9b7b1867a
+      CHAINLINK_DIR: ${{ github.workspace }}/chainlink
+      POC_DIR: ${{ github.workspace }}/poc/sor-2kvjz3-poc
+      OUT_DIR: /tmp/poc-out
+      NODE_URL: http://127.0.0.1:6688
+    steps:
+      - name: Check out PoC scripts (fork HEAD)
+        uses: actions/checkout@v4
+        with:
+          path: poc
+
+      - name: Check out unmodified upstream source at pinned commit
+        uses: actions/checkout@v4
+        with:
+          repository: smartcontractkit/chainlink
+          ref: ${{ env.PINNED_SHA }}
+          path: chainlink
+          fetch-depth: 1
+
+      - name: Show runner specs
+        run: |
+          echo "--- runner ---"
+          nproc
+          free -g
+          df -h
+          echo "--- pinned source ---"
+          git -C "$CHAINLINK_DIR" rev-parse HEAD
+          git -C "$CHAINLINK_DIR" status --porcelain | head -5
+          echo "(empty status above = unmodified checkout)"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: chainlink/go.mod
+          cache-dependency-path: chainlink/go.mod
+
+      - name: Install system tools (Xvfb, xterm, ffmpeg)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xterm ffmpeg psmisc
+          which Xvfb xterm ffmpeg prlimit python3
+          ffmpeg -version | head -1
+          go version
+
+      - name: Download operator UI assets (prebuilt release tarball)
+        working-directory: chainlink
+        run: go run operator_ui/install.go .
+
+      - name: Build chainlink node binary (unmodified source)
+        working-directory: chainlink
+        run: |
+          mkdir -p /tmp/bin
+          go build -o /tmp/bin/chainlink .
+          ls -la /tmp/bin/chainlink
+          /tmp/bin/chainlink --version || /tmp/bin/chainlink version || true
+
+      - name: Install EVM LOOP plugin (chainlink-evm) via loopinstall
+        working-directory: chainlink
+        run: |
+          go install github.com/smartcontractkit/chainlink-common/pkg/loop/cmd/loopinstall
+          cat > /tmp/poc-evm-only.yaml <<'EOF'
+          defaults:
+            goflags: "-ldflags=-s"
+          plugins:
+            evm:
+              - moduleURI: "github.com/smartcontractkit/chainlink-evm"
+                gitRef: "v0.3.4-0.20261118192309-cfc3cc2381a2"
+                installPath: "./pkg/cmd/chainlink-evm"
+          EOF
+          ~/go/bin/loopinstall --concurrency 2 /tmp/poc-evm-only.yaml
+          ls -la ~/go/bin/chainlink-evm
+          timeout 5 ~/go/bin/chainlink-evm --help 2>&1 | head -5 || true
+
+      - name: Node CLI flags (diagnostic)
+        run: /tmp/bin/chainlink node start --help 2>&1 | head -40 || true
+
+      - name: Start node (unmodified, Sepolia public RPC, local only)
+        run: |
+          mkdir -p "$OUT_DIR"
+          cp "$POC_DIR/config.toml" "$POC_DIR/secrets.toml" "$OUT_DIR/"
+          export PATH="/tmp/bin:$HOME/go/bin:$PATH"
+          export CL_EVM_CMD=chainlink-evm
+          # Wrapper records the node exit code when it dies.
+          setsid nohup bash -c "chainlink node start --config $POC_DIR/config.toml --secrets $POC_DIR/secrets.toml; echo \$? > /tmp/poc-out/node.exit" > "$OUT_DIR/node.log" 2>&1 &
+          echo $! > "$OUT_DIR/node-wrapper.pid"
+          echo "node wrapper pid $(cat $OUT_DIR/node-wrapper.pid)"
+          sleep 5
+          tail -20 "$OUT_DIR/node.log" || true
+
+      - name: Wait for node + EVM plugin registration
+        run: bash "$POC_DIR/wait-ready.sh"
+
+      - name: Run attack + record video (Xvfb + xterm + ffmpeg)
+        run: bash "$POC_DIR/record-video.sh"
+
+      - name: Upload PoC artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sor-2kvjz3-real-node-poc
+          path: /tmp/poc-out/
+          if-no-files-found: warn
+          retention-days: 30
