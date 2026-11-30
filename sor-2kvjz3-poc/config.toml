@@ -1,0 +1,21 @@
+[Log]
+Level = 'info'
+
+[WebServer]
+SecureCookies = false
+
+[WebServer.TLS]
+HTTPSPort = 0
+
+[JobPipeline]
+[JobPipeline.HTTPRequest]
+DefaultTimeout = '5s'
+
+[[EVM]]
+ChainID = '11155111'
+MinIncomingConfirmations = 1
+
+[[EVM.Nodes]]
+Name = 'sepolia-publicnode'
+WSURL = 'wss://ethereum-sepolia-rpc.publicnode.com'
+HTTPURL = 'https://ethereum-sepolia-rpc.publicnode.com'
